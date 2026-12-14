@@ -1,5 +1,7 @@
-use batch_memory_allocator::sequential::{
-    less_naive_allocator, naive_allocator, segment_tree_allocator,
+use batch_memory_allocator::{
+    batch::batch_allocator,
+    parallel::parallel_allocator,
+    sequential::{less_naive_allocator, naive_allocator, segment_tree_allocator},
 };
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use std::{cell::OnceCell, env, hint::black_box};
@@ -59,10 +61,12 @@ fn benchmark(c: &mut Criterion) {
         ("last_hole", last_hole),
         ("no_fit", no_fit),
     ];
-    let allocators: [(&str, Allocator); 3] = [
+    let allocators: [(&str, Allocator); 5] = [
         ("naive", naive_allocator),
         ("blocks", less_naive_allocator),
         ("tree", segment_tree_allocator),
+        ("batch", batch_allocator),
+        ("parallel", parallel_allocator),
     ];
 
     for (workload, generate) in workloads {
@@ -71,6 +75,9 @@ fn benchmark(c: &mut Criterion) {
         let expected = naive_allocator(&requests, &memory);
         assert_eq!(less_naive_allocator(&requests, &memory), expected, "{workload}");
         assert_eq!(segment_tree_allocator(&requests, &memory), expected, "{workload}");
+        // The four uniform workloads admit the same layout for both policies.
+        assert_eq!(batch_allocator(&requests, &memory), expected, "{workload}");
+        assert_eq!(parallel_allocator(&requests, &memory), expected, "{workload}");
 
         let mut group = c.benchmark_group(workload);
         for &n in &sizes {

@@ -8,7 +8,8 @@ use batch_memory_allocator::{
 };
 use std::{hint::black_box, time::Instant};
 
-type Interval = (usize, usize, bool);
+mod common;
+use common::Interval;
 type Allocator = fn(&[usize], &[Interval]) -> Vec<Interval>;
 
 fn placed(out: &[Interval], holes: usize) -> (usize, usize) {
@@ -39,35 +40,8 @@ fn main() {
     println!(
         "requests,holes,length,path,tree_ms,batch_ms,parallel_ms,vs_tree,vs_batch,tree_count,batch_count,tree_bytes,batch_bytes"
     );
-    for (n, h, len) in [
-        (1024, 16, 2239),
-        (262144, 1, 8912959),
-        (262144, 4096, 2239),
-        (262144, 4096, 2122),
-        (262144, 32768, 335),
-        (262144, 32768, 305),
-        (262144, 32768, 263),
-        (262144, 131072, 62),
-        (1048576, 16384, 2239),
-        (1048576, 16384, 2122),
-    ] {
-        let mut state = 98372013u64;
-        let r: Vec<usize> = (0..n)
-            .map(|_| {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                (state >> 58) as usize + 1
-            })
-            .collect();
-        let mut m = Vec::with_capacity(2 * h - 1);
-        for i in 0..h {
-            let p = i * (len + 1);
-            m.push((p, p + len, true));
-            if i + 1 < h {
-                m.push((p + len, p + len + 1, false));
-            }
-        }
+    for (n, h, len) in common::CASES {
+        let (r, m) = common::seeded(n, h, len);
         let tree = placed(&segment_tree_allocator(&r, &m), h);
         let expected = batch_allocator(&r, &m);
         let batch = placed(&expected, h);

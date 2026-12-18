@@ -1,6 +1,7 @@
 use batch_memory_allocator::{
     batch::batch_allocator,
     parallel::parallel_allocator,
+    sharded::sharded_allocator,
     sequential::{less_naive_allocator, naive_allocator, segment_tree_allocator},
 };
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
@@ -61,12 +62,13 @@ fn benchmark(c: &mut Criterion) {
         ("last_hole", last_hole),
         ("no_fit", no_fit),
     ];
-    let allocators: [(&str, Allocator); 5] = [
+    let allocators: [(&str, Allocator); 6] = [
         ("naive", naive_allocator),
         ("blocks", less_naive_allocator),
         ("tree", segment_tree_allocator),
         ("batch", batch_allocator),
         ("parallel", parallel_allocator),
+        ("sharded", sharded_allocator),
     ];
 
     for (workload, generate) in workloads {
@@ -75,9 +77,10 @@ fn benchmark(c: &mut Criterion) {
         let expected = naive_allocator(&requests, &memory);
         assert_eq!(less_naive_allocator(&requests, &memory), expected, "{workload}");
         assert_eq!(segment_tree_allocator(&requests, &memory), expected, "{workload}");
-        // The four uniform workloads admit the same layout for both policies.
+        // The four uniform workloads admit the same layout for all policies.
         assert_eq!(batch_allocator(&requests, &memory), expected, "{workload}");
         assert_eq!(parallel_allocator(&requests, &memory), expected, "{workload}");
+        assert_eq!(sharded_allocator(&requests, &memory), expected, "{workload}");
 
         let mut group = c.benchmark_group(workload);
         for &n in &sizes {

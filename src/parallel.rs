@@ -1,6 +1,6 @@
 //! Parallel batch placement. Each input interval is a separate region.
 //! Output order and the choice of holes are independent of worker count.
-mod blocks;
+pub(crate) mod blocks;
 mod classes;
 
 pub use blocks::workers;
@@ -130,42 +130,14 @@ fn render(ends: &[usize], piece: impl Fn(usize, usize) -> Interval + Sync) -> Ve
 mod tests {
     use super::*;
     use crate::batch::batch_allocator;
-    use std::collections::BTreeMap;
+    use crate::checker::check_maximal;
 
     // Check independently of both placement algorithms. Each free region
     // must be a sequence of requested blocks followed by at most one tail.
     fn check(sizes: &[usize], memory: &[Interval]) {
         let out = parallel_allocator(sizes, memory);
         assert_eq!(out, batch_allocator(sizes, memory));
-        let mut remaining = BTreeMap::new();
-        for &size in sizes {
-            *remaining.entry(size).or_insert(0usize) += 1;
-        }
-        let mut pieces = out.into_iter();
-        let mut largest = 0;
-        for &(lo, hi, free) in memory {
-            if !free {
-                assert_eq!(pieces.next(), Some((lo, hi, false)));
-                continue;
-            }
-            let mut cursor = lo;
-            while cursor < hi {
-                let (a, b, unused) = pieces.next().unwrap();
-                assert_eq!(a, cursor);
-                assert!(a < b && b <= hi);
-                if unused {
-                    assert_eq!(b, hi);
-                    largest = largest.max(b - a);
-                } else {
-                    let count = remaining.get_mut(&(b - a)).unwrap();
-                    assert!(*count > 0);
-                    *count -= 1;
-                }
-                cursor = b;
-            }
-        }
-        assert!(pieces.next().is_none());
-        assert!(remaining.into_iter().all(|(s, k)| k == 0 || s > largest));
+        check_maximal(sizes, memory, &out).unwrap();
     }
 
     #[test]

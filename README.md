@@ -1,6 +1,34 @@
 # batch-memory-allocator
 
-hole = free region of memory
+A hole is one free input interval.
+
+## Sharded allocator and scaling experiments
+
+[`sharded::sharded_allocator`](src/sharded.rs) is a separate placement policy.
+It counts exact sizes, divides requests among independent parts of the memory
+map and fills holes locally. It may reorder requests. It uses the original
+parallel allocator above 128 distinct sizes. The original functions remain
+available as baselines.
+
+See [algorithm, limitations and Mac results](SHARDED.md) and the
+[measurements](results/mac-scoped.csv). From the crate directory on Courant,
+choose worker counts within the CPUs assigned to your job.
+
+```sh
+cargo test --locked
+python3 scripts/scale.py --scale 16 1 2 4 8 16 32 64 > courant.csv
+```
+
+The script builds in release mode and runs a fresh Rayon process for each
+worker count. The extra tight case has `262144 * scale` requests, so scale 16
+gives 4,194,304 requests and 512 logical shards. It leaves the original ten
+inputs unchanged. Use `python3 scripts/scale.py --scoped > local.csv` to run
+the smaller default suite with plain Rust 2024 and no package downloads.
+Python uses only the standard library. Each CSV includes a one-worker run.
+
+Compare `sharded_self` with `parallel_self` for strong scaling. Use
+`vs_parallel` for elapsed-time improvement at equal worker counts. Compare
+the counts and bytes placed too. The two policies can return different layouts.
 
 ## Batch placement
 

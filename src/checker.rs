@@ -51,3 +51,55 @@ pub fn check_all_placed(
 
     Ok(())
 }
+
+/// Validate a possibly partial batch. Each hole must contain exact requests
+/// followed by at most one free tail. Return (placed requests, placed bytes).
+pub fn check_maximal(
+    sizes: &[usize],
+    before: &[Interval],
+    after: &[Interval],
+) -> Result<(usize, usize), String> {
+    let mut remaining = std::collections::BTreeMap::new();
+    for &size in sizes {
+        *remaining.entry(size).or_insert(0usize) += 1;
+    }
+    let mut output = after.iter().copied();
+    let (mut count, mut bytes, mut largest) = (0, 0, 0);
+    for &(start, end, free) in before {
+        if !free {
+            if output.next() != Some((start, end, false)) {
+                return Err(format!("occupied interval [{start}, {end}) changed"));
+            }
+            continue;
+        }
+        let mut cursor = start;
+        while cursor < end {
+            let (lo, hi, unused) = output.next()
+                .ok_or_else(|| format!("output ends early at address {cursor}"))?;
+            if lo != cursor || hi <= lo || hi > end {
+                return Err(format!("invalid interval [{lo}, {hi}) at {cursor} in [{start}, {end})"));
+            }
+            let size = hi - lo;
+            if unused {
+                if hi != end {
+                    return Err(format!("free space at {lo} must extend to {end}"));
+                }
+                largest = largest.max(size);
+            } else {
+                let n = remaining.get_mut(&size).filter(|n| **n > 0)
+                    .ok_or_else(|| format!("no remaining request for {size} bytes at {lo}"))?;
+                *n -= 1;
+                count += 1;
+                bytes += size;
+            }
+            cursor = hi;
+        }
+    }
+    if output.next().is_some() {
+        return Err("extra output after the input pool".into());
+    }
+    if let Some((size, _)) = remaining.range(..=largest).find(|(_, n)| **n > 0) {
+        return Err(format!("skipped {size} bytes despite a {largest}-byte hole"));
+    }
+    Ok((count, bytes))
+}

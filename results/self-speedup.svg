@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 480" width="1100" height="480" role="img" aria-labelledby="title desc">
+<title id="title">Self-speedup by worker count on Apple ARM64</title>
+<desc id="desc">Across five class-path cases the sharded allocator peaked at 1.95 times on four workers. On 4.19 million requests it reached 2.29 times on eight workers.</desc>
+<rect stroke="none" width="1100" height="480" rx="14" fill="#f7f9fb"/>
+<g font-family="Helvetica Neue,Arial,sans-serif" fill="#152b42">
+<text stroke="none" x="36" y="42" text-anchor="start" fill="#152b42" font-size="26" font-weight="650">Speedup over one worker</text>
+<text stroke="none" x="36" y="67" text-anchor="start" fill="#41566b" font-size="16" font-weight="400">Each algorithm uses its own one-worker median as the baseline.</text>
+<path fill="none" stroke="#ae4b22" stroke-width="4" d="M810,40 L833,40"/>
+<text stroke="none" x="841" y="46" text-anchor="start" fill="#ae4b22" font-size="16" font-weight="600">Original</text>
+<path fill="none" stroke="#036b72" stroke-width="4" d="M936,40 L959,40"/>
+<text stroke="none" x="967" y="46" text-anchor="start" fill="#036b72" font-size="16" font-weight="600">Sharded</text>
+<text stroke="none" x="37" y="116" text-anchor="start" fill="#152b42" font-size="20" font-weight="600">Original class-path inputs</text>
+<text stroke="none" x="37" y="140" text-anchor="start" fill="#41566b" font-size="15" font-weight="400">Geometric mean of five cases</text>
+<text stroke="none" x="77" y="406.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">0.5×</text>
+<path fill="none" stroke="#d4dee6" stroke-width="1" d="M89,401.0 L536,401.0"/>
+<text stroke="none" x="77" y="349.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">1.0×</text>
+<path fill="none" stroke="#9baebd" stroke-width="1.4" d="M89,344.0 L536,344.0"/>
+<text stroke="none" x="77" y="292.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">1.5×</text>
+<path fill="none" stroke="#d4dee6" stroke-width="1" d="M89,287.0 L536,287.0"/>
+<text stroke="none" x="77" y="235.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">2.0×</text>
+<path fill="none" stroke="#d4dee6" stroke-width="1" d="M89,230.0 L536,230.0"/>
+<text stroke="none" x="77" y="178.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">2.5×</text>
+<path fill="none" stroke="#d4dee6" stroke-width="1" d="M89,173.0 L536,173.0"/>
+<text stroke="none" x="89" y="425" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">1</text>
+<text stroke="none" x="214" y="425" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">2</text>
+<text stroke="none" x="339" y="425" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">4</text>
+<text stroke="none" x="464" y="425" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">8</text>
+<path fill="none" stroke="#ae4b22" stroke-width="3.5" d="M89,344.0 L214,325.74"/>
+<path fill="none" stroke="#ae4b22" stroke-width="3.5" d="M214,325.74 L339,319.24"/>
+<path fill="none" stroke="#ae4b22" stroke-width="3.5" d="M339,319.24 L464,335.62"/>
+<circle cx="89" cy="344.0" r="5" fill="#ae4b22" stroke="#fff" stroke-width="1.5"/>
+<circle cx="214" cy="325.74" r="5" fill="#ae4b22" stroke="#fff" stroke-width="1.5"/>
+<circle cx="339" cy="319.24" r="5" fill="#ae4b22" stroke="#fff" stroke-width="1.5"/>
+<circle cx="464" cy="335.62" r="5" fill="#ae4b22" stroke="#fff" stroke-width="1.5"/>
+<text stroke="none" x="477" y="340.62" text-anchor="start" fill="#ae4b22" font-size="16" font-weight="700">1.07×</text>
+<path fill="none" stroke="#036b72" stroke-width="3.5" d="M89,344.0 L214,280.98"/>
+<path fill="none" stroke="#036b72" stroke-width="3.5" d="M214,280.98 L339,235.65"/>
+<path fill="none" stroke="#036b72" stroke-width="3.5" d="M339,235.65 L464,256.41"/>
+<circle cx="89" cy="344.0" r="5" fill="#036b72" stroke="#fff" stroke-width="1.5"/>
+<circle cx="214" cy="280.98" r="5" fill="#036b72" stroke="#fff" stroke-width="1.5"/>
+<circle cx="339" cy="235.65" r="5" fill="#036b72" stroke="#fff" stroke-width="1.5"/>
+<circle cx="464" cy="256.41" r="5" fill="#036b72" stroke="#fff" stroke-width="1.5"/>
+<text stroke="none" x="477" y="261.41" text-anchor="start" fill="#036b72" font-size="16" font-weight="700">1.77×</text>
+<text stroke="none" x="276" y="450" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">Workers</text>
+<text stroke="none" x="569" y="116" text-anchor="start" fill="#152b42" font-size="20" font-weight="600">4,194,304 requests</text>
+<text stroke="none" x="569" y="140" text-anchor="start" fill="#41566b" font-size="15" font-weight="400">524,288 holes of 263 bytes each</text>
+<text stroke="none" x="609" y="406.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">0.5×</text>
+<path fill="none" stroke="#d4dee6" stroke-width="1" d="M621,401.0 L1068,401.0"/>
+<text stroke="none" x="609" y="349.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">1.0×</text>
+<path fill="none" stroke="#9baebd" stroke-width="1.4" d="M621,344.0 L1068,344.0"/>
+<text stroke="none" x="609" y="292.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">1.5×</text>
+<path fill="none" stroke="#d4dee6" stroke-width="1" d="M621,287.0 L1068,287.0"/>
+<text stroke="none" x="609" y="235.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">2.0×</text>
+<path fill="none" stroke="#d4dee6" stroke-width="1" d="M621,230.0 L1068,230.0"/>
+<text stroke="none" x="609" y="178.0" text-anchor="end" fill="#47617a" font-size="14" font-weight="400">2.5×</text>
+<path fill="none" stroke="#d4dee6" stroke-width="1" d="M621,173.0 L1068,173.0"/>
+<text stroke="none" x="621" y="425" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">1</text>
+<text stroke="none" x="746" y="425" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">2</text>
+<text stroke="none" x="871" y="425" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">4</text>
+<text stroke="none" x="996" y="425" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">8</text>
+<path fill="none" stroke="#ae4b22" stroke-width="3.5" d="M621,344.0 L746,304.42"/>
+<path fill="none" stroke="#ae4b22" stroke-width="3.5" d="M746,304.42 L871,270.09"/>
+<path fill="none" stroke="#ae4b22" stroke-width="3.5" d="M871,270.09 L996,261.54"/>
+<circle cx="621" cy="344.0" r="5" fill="#ae4b22" stroke="#fff" stroke-width="1.5"/>
+<circle cx="746" cy="304.42" r="5" fill="#ae4b22" stroke="#fff" stroke-width="1.5"/>
+<circle cx="871" cy="270.09" r="5" fill="#ae4b22" stroke="#fff" stroke-width="1.5"/>
+<circle cx="996" cy="261.54" r="5" fill="#ae4b22" stroke="#fff" stroke-width="1.5"/>
+<text stroke="none" x="1009" y="266.54" text-anchor="start" fill="#ae4b22" font-size="16" font-weight="700">1.72×</text>
+<path fill="none" stroke="#036b72" stroke-width="3.5" d="M621,344.0 L746,272.91"/>
+<path fill="none" stroke="#036b72" stroke-width="3.5" d="M746,272.91 L871,212.23"/>
+<path fill="none" stroke="#036b72" stroke-width="3.5" d="M871,212.23 L996,196.8"/>
+<circle cx="621" cy="344.0" r="5" fill="#036b72" stroke="#fff" stroke-width="1.5"/>
+<circle cx="746" cy="272.91" r="5" fill="#036b72" stroke="#fff" stroke-width="1.5"/>
+<circle cx="871" cy="212.23" r="5" fill="#036b72" stroke="#fff" stroke-width="1.5"/>
+<circle cx="996" cy="196.8" r="5" fill="#036b72" stroke="#fff" stroke-width="1.5"/>
+<text stroke="none" x="1009" y="201.8" text-anchor="start" fill="#036b72" font-size="16" font-weight="700">2.29×</text>
+<text stroke="none" x="808" y="450" text-anchor="middle" fill="#344b62" font-size="15" font-weight="500">Workers</text>
+</g></svg>

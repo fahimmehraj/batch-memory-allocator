@@ -1,4 +1,4 @@
-//! Deterministic batches for benchmarking First Fit Increasing.
+//! Deterministic batches for comparing prefix repair with First Fit Increasing.
 use super::Input;
 
 // (requests, holes, bytes per hole)

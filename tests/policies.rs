@@ -1,5 +1,7 @@
 //! Independent, deliberately literal model of the two passes for small inputs.
-use batch_memory_allocator::{Interval, checker::check_maximal, sequential::first_fit_increasing};
+use batch_memory_allocator::{
+    Interval, checker::check_maximal, prefix_scan, sequential::first_fit_increasing,
+};
 use rayon::ThreadPoolBuilder;
 
 fn reference(s: &[usize], m: &[Interval], ffi_only: bool) -> Vec<Interval> {
@@ -51,6 +53,9 @@ fn reference(s: &[usize], m: &[Interval], ffi_only: bool) -> Vec<Interval> {
 }
 
 fn check(s: &[usize], m: &[Interval]) {
+    let r = reference(s, m, false);
+    assert_eq!(prefix_scan::parallel(s, m), r);
+    check_maximal(s, m, &r).unwrap();
     let ffi = first_fit_increasing(s, m);
     assert_eq!(ffi, reference(s, m, true));
     check_maximal(s, m, &ffi).unwrap();
@@ -59,6 +64,16 @@ fn check(s: &[usize], m: &[Interval]) {
 #[test]
 fn example_and_boundaries() {
     let m = [(0, 8, true), (8, 10, false), (10, 19, true)];
+    assert_eq!(
+        prefix_scan::parallel(&[6, 4, 5], &m),
+        vec![
+            (0, 6, false),
+            (6, 8, true),
+            (8, 10, false),
+            (10, 15, false),
+            (15, 19, false)
+        ]
+    );
     assert_eq!(
         first_fit_increasing(&[6, 4, 5], &m),
         vec![
@@ -75,6 +90,9 @@ fn example_and_boundaries() {
     check(&[256, 1, 256], &[(0, 257, true), (300, 556, true)]);
     check(&[257, 1, 256], &[(0, 257, true), (300, 556, true)]);
     check(&[20, 2, 3, 8], &m);
+    // The 9 spans three holes. Every later request starts beyond capacity,
+    // but repair can still place all three in increasing order.
+    check(&[9, 4, 3, 2], &[(0, 2, true), (3, 6, true), (7, 11, true)]);
     check(&[], &[]);
     check(&[1], &[]);
     check(&[], &m);
@@ -130,11 +148,25 @@ fn random_maps() {
 }
 
 #[test]
+fn parallel_boundaries() {
+    let s: Vec<_> = (0..90001).map(|i| 1 + i * 37 % 2009).collect();
+    let m: Vec<_> = (0..25000)
+        .map(|i| (i * 10000, i * 10000 + 1 + i * 157 % 9999, i % 4 != 0))
+        .collect();
+    let expected = reference(&s, &m, false);
+    check_maximal(&s, &m, &expected).unwrap();
+    for k in [1, 2, 3, 4, 8] {
+        let pool = ThreadPoolBuilder::new().num_threads(k).build().unwrap();
+        assert!(pool.install(|| prefix_scan::parallel(&s, &m)) == expected);
+    }
+}
+
+#[test]
 fn maximal_can_leave_requests_unplaced() {
     let memory = [(0, 6, true), (7, 11, true)];
     let sizes = [4, 3, 3];
-    // Placing 4 and one 3 leaves tails of 2 and 1.
-    let layout = [(0, 4, false), (4, 6, true), (7, 10, false), (10, 11, true)];
+    // Prefix placement keeps 4 and the last 3, leaving tails of 2 and 1.
+    let layout = prefix_scan::parallel(&sizes, &memory);
     assert_eq!(check_maximal(&sizes, &memory, &layout), Ok((2, 7)));
 
     let ffi = first_fit_increasing(&sizes, &memory);

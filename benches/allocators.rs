@@ -3,6 +3,7 @@ mod workloads;
 use batch_memory_allocator::{
     Interval,
     checker::check_maximal,
+    prefix_scan,
     sequential::{
         first_fit_increasing, less_naive_allocator, naive_allocator, segment_tree_allocator,
     },
@@ -17,7 +18,10 @@ type Input = (Vec<usize>, Vec<Interval>);
 type Allocator = fn(&[usize], &[Interval]) -> Vec<Interval>;
 type Generator = fn(usize, usize) -> Input;
 
-const BATCH_ALLOCATORS: [(&str, Allocator); 1] = [("ffi", first_fit_increasing)];
+const BATCH_ALLOCATORS: [(&str, Allocator); 2] = [
+    ("prefix_scan", prefix_scan::parallel),
+    ("ffi", first_fit_increasing),
+];
 
 fn one_hole(n: usize, _: usize) -> Input {
     (vec![1; n], vec![(0, n, true)])
@@ -77,6 +81,8 @@ fn bench_case(
         group.bench_function(BenchmarkId::new(algorithm, case), |b| {
             let (requests, memory) = input.get_or_init(|| {
                 let (requests, memory) = generate();
+                let layout = prefix_scan::parallel(&requests, &memory);
+                check_maximal(&requests, &memory, &layout).unwrap();
                 let ffi = first_fit_increasing(&requests, &memory);
                 check_maximal(&requests, &memory, &ffi).unwrap();
                 (requests, memory)

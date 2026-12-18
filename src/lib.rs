@@ -1,4 +1,5 @@
 pub mod checker;
+pub mod prefix_scan;
 mod segment_tree;
 pub mod sequential;
 

@@ -18,7 +18,11 @@ impl MaxSegmentTree {
             nodes[i] = nodes[2 * i].max(nodes[2 * i + 1]);
         }
 
-        Self { nodes, first_leaf, len }
+        Self {
+            nodes,
+            first_leaf,
+            len,
+        }
     }
 
     pub fn first_at_least(&self, size: usize) -> Option<usize> {

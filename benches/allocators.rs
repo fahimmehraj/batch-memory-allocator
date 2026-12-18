@@ -1,13 +1,23 @@
-use batch_memory_allocator::sequential::{
-    less_naive_allocator, naive_allocator, segment_tree_allocator,
+mod workloads;
+
+use batch_memory_allocator::{
+    Interval,
+    checker::check_maximal,
+    sequential::{
+        first_fit_increasing, less_naive_allocator, naive_allocator, segment_tree_allocator,
+    },
 };
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use criterion::{
+    BenchmarkGroup, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main,
+    measurement::WallTime,
+};
 use std::{cell::OnceCell, env, hint::black_box};
 
-type Interval = (usize, usize, bool);
 type Input = (Vec<usize>, Vec<Interval>);
 type Allocator = fn(&[usize], &[Interval]) -> Vec<Interval>;
 type Generator = fn(usize, usize) -> Input;
+
+const BATCH_ALLOCATORS: [(&str, Allocator); 1] = [("ffi", first_fit_increasing)];
 
 fn one_hole(n: usize, _: usize) -> Input {
     (vec![1; n], vec![(0, n, true)])
@@ -44,8 +54,36 @@ fn no_fit(n: usize, holes: usize) -> Input {
 }
 
 fn positive_integer(value: &str) -> usize {
-    value.trim().parse::<usize>().ok().filter(|&n| n > 0)
+    value
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|&n| n > 0)
         .expect("benchmark dimensions must be positive integers")
+}
+
+fn bench_case(
+    group: &mut BenchmarkGroup<WallTime>,
+    case: &str,
+    n: usize,
+    allocators: &[(&str, Allocator)],
+    generate: impl Fn() -> Input,
+) {
+    group.throughput(Throughput::Elements(n as u64));
+
+    // Generate and validate once, outside timing. Skip filtered-out cases.
+    let input = OnceCell::new();
+    for &(algorithm, allocate) in allocators {
+        group.bench_function(BenchmarkId::new(algorithm, case), |b| {
+            let (requests, memory) = input.get_or_init(|| {
+                let (requests, memory) = generate();
+                let ffi = first_fit_increasing(&requests, &memory);
+                check_maximal(&requests, &memory, &ffi).unwrap();
+                (requests, memory)
+            });
+            b.iter(|| allocate(black_box(requests.as_slice()), black_box(memory.as_slice())));
+        });
+    }
 }
 
 fn benchmark(c: &mut Criterion) {
@@ -59,18 +97,27 @@ fn benchmark(c: &mut Criterion) {
         ("last_hole", last_hole),
         ("no_fit", no_fit),
     ];
-    let allocators: [(&str, Allocator); 3] = [
+    let mut allocators: Vec<(&str, Allocator)> = vec![
         ("naive", naive_allocator),
         ("blocks", less_naive_allocator),
         ("tree", segment_tree_allocator),
     ];
 
+    allocators.extend(BATCH_ALLOCATORS);
     for (workload, generate) in workloads {
         // Check a small instance even when the requested sizes are very large.
         let (requests, memory) = generate(7, 3);
         let expected = naive_allocator(&requests, &memory);
-        assert_eq!(less_naive_allocator(&requests, &memory), expected, "{workload}");
-        assert_eq!(segment_tree_allocator(&requests, &memory), expected, "{workload}");
+        assert_eq!(
+            less_naive_allocator(&requests, &memory),
+            expected,
+            "{workload}"
+        );
+        assert_eq!(
+            segment_tree_allocator(&requests, &memory),
+            expected,
+            "{workload}"
+        );
 
         let mut group = c.benchmark_group(workload);
         for &n in &sizes {
@@ -80,22 +127,39 @@ fn benchmark(c: &mut Criterion) {
             } else {
                 format!("n{n}_b{blocks}")
             };
-            group.throughput(Throughput::Elements(n as u64));
-
-            // Share one input across algorithms. Filtered-out cases need no large input.
-            let input = OnceCell::new();
-            for (algorithm, allocate) in allocators {
-                group.bench_function(BenchmarkId::new(algorithm, &dimensions), |b| {
-                    let (requests, memory) = input.get_or_init(|| generate(n, blocks));
-                    b.iter(|| {
-                        allocate(black_box(requests.as_slice()), black_box(memory.as_slice()))
-                    });
-                });
-            }
+            bench_case(&mut group, &dimensions, n, &allocators, || {
+                generate(n, blocks)
+            });
         }
         group.finish();
     }
 }
 
-criterion_group!(benches, benchmark);
+fn heterogeneous(c: &mut Criterion) {
+    let mut group = c.benchmark_group("heterogeneous");
+    bench_case(&mut group, "irregular", 262144, &BATCH_ALLOCATORS, || {
+        workloads::irregular(262144, 32768)
+    });
+    // The largest virtual pools need 64-bit addresses.
+    if usize::BITS >= 64 {
+        let n = 1_048_576;
+        for (name, holes, range, percent) in workloads::VARIED {
+            bench_case(&mut group, name, n, &BATCH_ALLOCATORS, || {
+                workloads::varied(n, holes, range, percent)
+            });
+        }
+    }
+    group.finish();
+
+    let mut group = c.benchmark_group("seeded");
+    for (n, holes, len) in workloads::SEEDED {
+        let case = format!("n{n}_h{holes}_l{len}");
+        bench_case(&mut group, &case, n, &BATCH_ALLOCATORS, || {
+            workloads::seeded(n, holes, len)
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, benchmark, heterogeneous);
 criterion_main!(benches);

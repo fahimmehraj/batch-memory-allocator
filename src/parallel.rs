@@ -4,9 +4,12 @@ mod blocks;
 mod classes;
 
 pub use blocks::workers;
-use blocks::{chunk_size, chunks, generate, scan};
+use blocks::{chunk_size, chunks, generate};
 
 type Interval = (usize, usize, bool);
+
+const REQUEST_BLOCK: usize = 8192;
+const OUTPUT_GRAIN: usize = 4096;
 
 /// Pack requests using the same policy as [crate::batch::batch_allocator].
 /// Sizes must be positive. Memory must be sorted, disjoint and nonempty
@@ -15,73 +18,214 @@ pub fn parallel_allocator(sizes: &[usize], memory: &[Interval]) -> Vec<Interval>
     if sizes.is_empty() {
         return memory.to_vec();
     }
-    // Sum only up to the final start. Even if the whole request batch
-    // would overflow usize, a saturated start can never pass the guard.
-    let (&last, earlier) = sizes.split_last().unwrap();
-    assert!(last > 0);
-    let width = chunk_size(sizes.len(), 8192);
-    let mut sums = vec![(0usize, 0usize); sizes.len().div_ceil(width)];
-    chunks(&mut sums, 1, |b, summary| {
-        let start = b * width;
-        let mut largest = last;
-        let mut sum = 0usize;
-        for &s in &earlier[start..earlier.len().min(start + width)] {
-            assert!(s > 0);
-            largest = largest.max(s);
-            sum = sum.saturating_add(s);
-        }
-        summary[0] = (sum, largest);
-    });
-    let largest = sums.iter().map(|s| s.1).max().unwrap();
-    let mut total = 0usize;
-    for (sum, _) in &mut sums {
-        let old = *sum;
-        *sum = total;
-        total = total.saturating_add(old);
-    }
 
-    // The first H - largest + 1 starts in a hole of length H are safe.
-    // Use virtual positions to choose holes, then pack tightly from the left.
-    let limits = scan(memory.len(), |i| {
-        let (lo, hi, free) = memory[i];
-        if free {
-            (hi - lo).saturating_sub(largest - 1)
-        } else {
-            0
+    let requests = Requests::summarize(sizes);
+    let width = chunk_size(memory.len(), 1024);
+    let mut budgets = vec![(0usize, 0usize); memory.len().div_ceil(width)];
+    // Each memory block needs only its total safe starts and largest free
+    // interval. Do not build a full limits array just to discard it on fallback.
+    let grain = chunk_size(budgets.len(), (32768 / width).max(1));
+    chunks(&mut budgets, grain, |b, group| {
+        let intervals = memory[b * grain * width..].chunks(width);
+        for (budget, block) in group.iter_mut().zip(intervals) {
+            for &(lo, hi, free) in block {
+                if free {
+                    let len = hi - lo;
+                    budget.0 += len.saturating_sub(requests.largest - 1);
+                    budget.1 = budget.1.max(len);
+                }
+            }
         }
     });
-    let capacity = limits[memory.len()];
-    if total >= capacity {
+    let mut capacity = 0;
+    let mut largest_hole = 0;
+    for (safe, largest) in &mut budgets {
+        let count = *safe;
+        *safe = capacity;
+        capacity += count;
+        largest_hole = largest_hole.max(*largest);
+    }
+    if requests.smallest > largest_hole {
+        return generate(
+            memory.len(),
+            chunk_size(memory.len(), OUTPUT_GRAIN),
+            |start, out| {
+                for &interval in &memory[start..start + out.len()] {
+                    out.write(interval);
+                }
+            },
+        );
+    }
+    if requests.last_start >= capacity {
         return classes::allocate(sizes, memory);
     }
+    if memory.len() == 1 {
+        return requests.single_hole(memory[0]);
+    }
+    requests.direct(memory, width, budgets)
+}
 
-    let mut prefix = vec![0; sizes.len() + 1];
-    chunks(&mut prefix[..sizes.len()], width, |b, block| {
-        let mut pos = sums[b].0;
-        for (dst, &s) in block.iter_mut().zip(&sizes[b * width..]) {
-            *dst = pos;
-            pos += s;
+// The first field of each checkpoint becomes the starting byte offset of
+// its block. Only the final request's start is needed to test capacity.
+struct Requests<'a> {
+    sizes: &'a [usize],
+    checkpoints: Vec<(usize, usize, usize)>,
+    last_start: usize,
+    largest: usize,
+    smallest: usize,
+}
+
+impl<'a> Requests<'a> {
+    fn summarize(sizes: &'a [usize]) -> Self {
+        let (&last, earlier) = sizes.split_last().unwrap();
+        assert!(last > 0);
+        let mut checkpoints = vec![(0, last, last); sizes.len().div_ceil(REQUEST_BLOCK)];
+        let grain = chunk_size(checkpoints.len(), 2);
+        chunks(&mut checkpoints, grain, |b, group| {
+            let start = b * grain * REQUEST_BLOCK;
+            for (slot, block) in group.iter_mut().zip(earlier[start..].chunks(REQUEST_BLOCK)) {
+                let (mut sum, mut max, mut min) = (0usize, last, last);
+                for &size in block {
+                    assert!(size > 0);
+                    max = max.max(size);
+                    min = min.min(size);
+                    sum = sum.saturating_add(size);
+                }
+                *slot = (sum, max, min);
+            }
+        });
+        let (mut last_start, mut largest, mut smallest) = (0usize, last, last);
+        for (sum, max, min) in &mut checkpoints {
+            let bytes = *sum;
+            *sum = last_start;
+            // A saturated start cannot pass the capacity guard.
+            last_start = last_start.saturating_add(bytes);
+            largest = largest.max(*max);
+            smallest = smallest.min(*min);
         }
-    });
-    prefix[sizes.len()] = total + last;
-    let ranks = boundaries(&prefix, &limits);
-    // Each interval emits its assigned requests and, if nonempty, a tail.
-    let ends = scan(memory.len(), |i| {
-        let (a, b, _) = memory[i];
-        let (first, end) = (ranks[i], ranks[i + 1]);
-        end - first + usize::from(prefix[end] - prefix[first] < b - a)
-    });
-    render(&ends, |i, k| {
-        let (a, b, free) = memory[i];
-        let first = ranks[i];
-        let rank = first + k;
-        let addr = a + (prefix[rank] - prefix[first]);
-        if rank == ranks[i + 1] {
-            (addr, b, free)
-        } else {
-            (addr, addr + sizes[rank], false)
+        Self {
+            sizes,
+            checkpoints,
+            last_start,
+            largest,
+            smallest,
         }
-    })
+    }
+
+    fn single_hole(&self, (lo, hi, _): Interval) -> Vec<Interval> {
+        let n = self.sizes.len();
+        let tail = lo + self.last_start + self.sizes[n - 1];
+        let width = chunk_size(self.checkpoints.len(), 2) * REQUEST_BLOCK;
+        generate(n + usize::from(tail < hi), width, |start, out| {
+            let end = n.min(start + out.len());
+            if start < end {
+                let addr = lo + self.checkpoints[start / REQUEST_BLOCK].0;
+                out.pack(addr, &self.sizes[start..end]);
+            }
+            if out.len() > 0 {
+                out.write((tail, hi, true));
+            }
+        })
+    }
+
+    // Jump over whole request blocks in a sparse merge. A request that
+    // starts exactly at a limit belongs to the following hole.
+    fn advance(&self, rank: &mut usize, pos: &mut usize, limit: usize) {
+        if *pos >= limit || *rank == self.sizes.len() {
+            return;
+        }
+        let next = *rank / REQUEST_BLOCK + 1;
+        if next < self.checkpoints.len() && self.checkpoints[next].0 <= limit {
+            let block = self.checkpoints.partition_point(|s| s.0 <= limit) - 1;
+            *rank = block * REQUEST_BLOCK;
+            *pos = self.checkpoints[block].0;
+        }
+        while *rank < self.sizes.len() && *pos < limit {
+            *pos += self.sizes[*rank];
+            *rank += 1;
+        }
+    }
+
+    fn prefix(&self, rank: usize) -> usize {
+        let block = (rank / REQUEST_BLOCK).min(self.checkpoints.len() - 1);
+        self.checkpoints[block].0
+            + self.sizes[block * REQUEST_BLOCK..rank]
+                .iter()
+                .sum::<usize>()
+    }
+
+    fn direct(
+        &self,
+        memory: &[Interval],
+        width: usize,
+        mut blocks: Vec<(usize, usize)>,
+    ) -> Vec<Interval> {
+        // In one pass, record the end request rank and cumulative local
+        // output count of each interval, including any free tail.
+        let mut ends = vec![(0usize, 0usize); memory.len()];
+        let mut parts = ends.chunks_mut(width).zip(&mut blocks).collect::<Vec<_>>();
+        chunks(&mut parts, 1, |b, part| {
+            let (dst, summary) = &mut part[0];
+            let mut limit = summary.0;
+            let (mut rank, mut pos, mut count) = (0, 0, 0);
+            self.advance(&mut rank, &mut pos, limit);
+            for (slot, &(lo, hi, free)) in dst.iter_mut().zip(&memory[b * width..]) {
+                let (first, prev) = (rank, pos);
+                if free {
+                    limit += (hi - lo).saturating_sub(self.largest - 1);
+                    self.advance(&mut rank, &mut pos, limit);
+                }
+                count += rank - first + usize::from(pos - prev < hi - lo);
+                *slot = (rank, count);
+            }
+            summary.1 = count;
+        });
+
+        // Reuse the block summaries for global output ranges. Splitting by
+        // output rank lets several workers fill even a single large hole.
+        let mut n = 0;
+        for block in &mut blocks {
+            let start = n;
+            n += block.1;
+            *block = (start, n);
+        }
+        generate(n, chunk_size(n, OUTPUT_GRAIN), |start, out| {
+            let stop = start + out.len();
+            let mut block = blocks.partition_point(|&(_, end)| end <= start);
+            let base = block * width;
+            let mut i = base
+                + ends[base..ends.len().min(base + width)]
+                    .partition_point(|&(_, local)| local <= start - blocks[block].0);
+            let mut prev = blocks[block].0 + if i == base { 0 } else { ends[i - 1].1 };
+            let mut first = if i == 0 { 0 } else { ends[i - 1].0 };
+            let mut rank = start;
+            while rank < stop {
+                if i == (block + 1) * width {
+                    block += 1;
+                }
+                let (lo, hi, free) = memory[i];
+                let (end, local) = ends[i];
+                let next = blocks[block].0 + local;
+                let count = stop.min(next) - rank;
+                let from = first + (rank - prev);
+                let upto = (from + count).min(end);
+                // Only a chunk starting inside a hole needs to recover a
+                // partial prefix. All following holes start at their left edge.
+                let mut cursor = lo;
+                if from > first {
+                    cursor += self.prefix(from) - self.prefix(first);
+                }
+                cursor = out.pack(cursor, &self.sizes[from..upto]);
+                if upto - from < count {
+                    out.write((cursor, hi, free));
+                }
+                i += 1;
+                first = end;
+                rank += count;
+                prev = next;
+            }
+        })
+    }
 }
 
 // Merge increasing request starts with hole limits. A start exactly at a
@@ -89,7 +233,7 @@ pub fn parallel_allocator(sizes: &[usize], memory: &[Interval]) -> Vec<Interval>
 fn boundaries(prefix: &[usize], limits: &[usize]) -> Vec<usize> {
     let starts = &prefix[..prefix.len() - 1];
     let mut ranks = vec![0; limits.len()];
-    let width = chunk_size(limits.len(), 512);
+    let width = chunk_size(limits.len(), 4096);
     chunks(&mut ranks, width, |b, block| {
         let mut j = starts.partition_point(|&s| s < limits[b * width]);
         for (slot, &limit) in block.iter_mut().zip(&limits[b * width..]) {
@@ -109,21 +253,6 @@ fn boundaries(prefix: &[usize], limits: &[usize]) -> Vec<usize> {
         }
     });
     ranks
-}
-
-// Partition by output rank, not by holes. Even a single large hole can
-// be materialized concurrently. Each worker locates its first interval once.
-fn render(ends: &[usize], piece: impl Fn(usize, usize) -> Interval + Sync) -> Vec<Interval> {
-    let piece = &piece;
-    generate(*ends.last().unwrap(), |start| {
-        let mut i = ends.partition_point(|&e| e <= start) - 1;
-        (start..).map(move |rank| {
-            while rank >= ends[i + 1] {
-                i += 1;
-            }
-            piece(i, rank - ends[i])
-        })
-    })
 }
 
 #[cfg(test)]
@@ -182,6 +311,47 @@ mod tests {
         check(&[usize::MAX], &[(0, usize::MAX, true)]);
         check(&[usize::MAX, 1], &[(0, usize::MAX, true)]);
         check(&[usize::MAX - 1, 2, 1], &[(0, usize::MAX, true)]);
+    }
+
+    #[test]
+    fn direct_checkpoint_boundaries() {
+        // One hole ends exactly at a checkpoint, then a separator and a
+        // second large hole. The last request may start a block of its own.
+        let boundary = 2 * REQUEST_BLOCK;
+        for n in [boundary - 1, boundary, boundary + 1] {
+            let sizes = vec![1; n];
+            check(&sizes, &[(37, 37 + n + 1, true)]);
+            check(
+                &sizes,
+                &[
+                    (0, REQUEST_BLOCK, true),
+                    (REQUEST_BLOCK, REQUEST_BLOCK + 1, false),
+                    (REQUEST_BLOCK + 1, n + 2, true),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn no_fit_preserves_occupied_and_free_intervals() {
+        let memory: Vec<_> = (0..2 * OUTPUT_GRAIN + 1)
+            .map(|i| (i * 7, i * 7 + 1 + i % 4, i % 4 != 3))
+            .collect();
+        check(&[4, 8, 5], &memory);
+        // A single smaller request must prevent the no-fit shortcut.
+        check(&[4, 8, 3], &memory);
+    }
+
+    #[test]
+    fn class_ranges_cross_output_chunks() {
+        // The oversized request forces fallback. The other three classes
+        // all contribute long runs to the same hole, followed by a tail.
+        let n = 2 * OUTPUT_GRAIN + 5;
+        let mut sizes = vec![usize::MAX];
+        for _ in 0..n {
+            sizes.extend([3, 7, 1]);
+        }
+        check(&sizes, &[(7, 7 + 11 * n + 2, true)]);
     }
 
     #[test]

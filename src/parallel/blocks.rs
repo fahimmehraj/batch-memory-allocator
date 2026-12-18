@@ -2,6 +2,9 @@
 //! Cargo uses Rayon. The std-only build runs the same kernels with scoped
 //! workers, so it can also be compiled with rustc without a package cache.
 
+use super::Interval;
+use std::mem::{self, MaybeUninit};
+
 #[cfg(feature = "rayon")]
 pub use rayon::current_num_threads as workers;
 
@@ -56,7 +59,17 @@ pub fn chunks<T: Send>(xs: &mut [T], width: usize, f: impl Fn(usize, &mut [T]) +
 /// Return an exclusive prefix array with the total in position n. Only
 /// the small array of per-worker totals is scanned on the calling thread.
 pub fn scan(n: usize, value: impl Fn(usize) -> usize + Sync) -> Vec<usize> {
-    let width = chunk_size(n, 8192);
+    let width = chunk_size(n, 32768);
+    if width >= n || workers() == 1 {
+        let mut v = Vec::with_capacity(n + 1);
+        let mut sum = 0usize;
+        v.push(sum);
+        for i in 0..n {
+            sum = sum.saturating_add(value(i));
+            v.push(sum);
+        }
+        return v;
+    }
     let mut offsets = vec![0usize; n.div_ceil(width)];
     chunks(&mut offsets, 1, |i, sum| {
         let start = i * width;
@@ -82,22 +95,62 @@ pub fn scan(n: usize, value: impl Fn(usize) -> usize + Sync) -> Vec<usize> {
     prefix
 }
 
-/// Initialize output directly in its final location without first writing
-/// zeros to every record. A panic leaves the Vec at length zero.
-pub fn generate<T: Copy + Send, I: Iterator<Item = T>>(
-    n: usize,
-    make: impl Fn(usize) -> I + Sync,
-) -> Vec<T> {
-    let width = chunk_size(n, 4096);
-    let mut out = Vec::<T>::with_capacity(n);
-    chunks(&mut out.spare_capacity_mut()[..n], width, |i, block| {
-        let mut iter = make(i * width);
-        for slot in block {
-            slot.write(iter.next().expect("missing output record"));
+/// The unwritten part of one contiguous output chunk. The direct path
+/// fills it from the left, while the class pass follows ranges from the right.
+pub(super) struct Output<'a>(&'a mut [MaybeUninit<Interval>]);
+
+impl Output<'_> {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn write(&mut self, interval: Interval) {
+        self.0[0].write(interval);
+        self.0 = &mut mem::take(&mut self.0)[1..];
+    }
+
+    pub fn write_back(&mut self, interval: Interval) {
+        let last = self.len() - 1;
+        self.0[last].write(interval);
+        self.0 = &mut mem::take(&mut self.0)[..last];
+    }
+
+    pub fn pack(&mut self, mut cursor: usize, sizes: &[usize]) -> usize {
+        for (slot, &size) in self.0[..sizes.len()].iter_mut().zip(sizes) {
+            slot.write((cursor, cursor + size, false));
+            cursor += size;
         }
+        self.0 = &mut mem::take(&mut self.0)[sizes.len()..];
+        cursor
+    }
+
+    pub fn pack_back(&mut self, mut cursor: usize, sizes: &[usize]) -> usize {
+        let start = self.len() - sizes.len();
+        for (slot, &size) in self.0[start..].iter_mut().zip(sizes).rev() {
+            slot.write((cursor - size, cursor, false));
+            cursor -= size;
+        }
+        self.0 = &mut mem::take(&mut self.0)[..start];
+        cursor
+    }
+}
+
+/// Fill the final allocation directly. The callback receives the absolute
+/// output rank of its first slot and must finish the entire chunk.
+pub(super) fn generate(
+    n: usize,
+    width: usize,
+    fill: impl Fn(usize, &mut Output<'_>) + Sync,
+) -> Vec<Interval> {
+    let mut out = Vec::with_capacity(n);
+    chunks(&mut out.spare_capacity_mut()[..n], width, |i, block| {
+        let mut dst = Output(block);
+        fill(i * width, &mut dst);
+        assert_eq!(dst.len(), 0, "incomplete allocator output");
     });
-    // SAFETY: chunks joins all workers. Each of the first n slots above
-    // was written exactly once, or we unwound before reaching this point.
+    // SAFETY: Output shortens its private slice only after writing those
+    // slots. Every disjoint chunk is empty after the check, and chunks joins
+    // all workers. If any worker panics, the vector stays at length zero.
     unsafe {
         out.set_len(n);
     }

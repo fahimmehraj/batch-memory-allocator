@@ -15,15 +15,37 @@ pub const SEEDED: [(usize, usize, usize); 10] = [
     (1048576, 16384, 2122),
 ];
 
+pub const SCALING_SIZES: [usize; 4] = [512, 10_000, 262_144, 1_048_576];
+
 // (name, holes, maximum request size or 0 for distinct sizes, target capacity %)
+const FRAGMENTED: (&str, usize, usize, usize) = ("fragmented", 262144, 1_000_000, 110);
 pub const VARIED: [(&str, usize, usize, usize); 6] = [
     ("unique", 16384, 0, 110),
     ("wide", 65536, 1_000_000, 110),
     ("narrow", 65536, 64, 110),
-    ("fragmented", 262144, 1_000_000, 110),
+    FRAGMENTED,
     ("overload", 65536, 1_000_000, 70),
     ("many_holes", 524288, 64, 100),
 ];
+
+// Keep the original request-to-hole ratios as the batch grows.
+type ScalingGenerator = fn(usize) -> Input;
+pub const SCALING_WORKLOADS: &[(&str, ScalingGenerator)] = &[
+    ("one_hole", one_hole),
+    ("irregular", |n| irregular(n, n / 8)),
+    #[cfg(target_pointer_width = "64")]
+    ("fragmented", fragmented),
+];
+
+pub fn one_hole(n: usize) -> Input {
+    (vec![1; n], vec![(0, n, true)])
+}
+
+#[cfg(target_pointer_width = "64")]
+fn fragmented(n: usize) -> Input {
+    let (_, _, range, percent) = FRAGMENTED;
+    varied(n, n / 4, range, percent)
+}
 
 fn advance(state: &mut u64) -> u64 {
     *state = state

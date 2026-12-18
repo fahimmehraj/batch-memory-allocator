@@ -23,12 +23,8 @@ const BATCH_ALLOCATORS: [(&str, Allocator); 2] = [
     ("ffi", first_fit_increasing),
 ];
 
-fn one_hole(n: usize, _: usize) -> Input {
-    (vec![1; n], vec![(0, n, true)])
-}
-
 fn occupied_tail(n: usize, blocks: usize) -> Input {
-    let (requests, mut memory) = one_hole(n, blocks);
+    let (requests, mut memory) = workloads::one_hole(n);
     for i in 0..blocks {
         memory.push((n + i, n + i + 1, false));
     }
@@ -98,7 +94,7 @@ fn benchmark(c: &mut Criterion) {
     let fixed_blocks = env::var("ALLOC_BLOCKS").ok().map(|v| positive_integer(&v));
 
     let workloads: [(&str, Generator); 4] = [
-        ("one_hole", one_hole),
+        ("one_hole", |n, _| workloads::one_hole(n)),
         ("occupied_tail", occupied_tail),
         ("last_hole", last_hole),
         ("no_fit", no_fit),
@@ -167,5 +163,19 @@ fn heterogeneous(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, benchmark, heterogeneous);
+fn scaling(c: &mut Criterion) {
+    let mut group = c.benchmark_group("scaling");
+    let mut allocators = BATCH_ALLOCATORS.to_vec();
+    allocators.push(("tree", segment_tree_allocator));
+
+    for &(name, generate) in workloads::SCALING_WORKLOADS {
+        for n in workloads::SCALING_SIZES {
+            let case = format!("{name}_n{n}");
+            bench_case(&mut group, &case, n, &allocators, || generate(n));
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, benchmark, heterogeneous, scaling);
 criterion_main!(benches);
